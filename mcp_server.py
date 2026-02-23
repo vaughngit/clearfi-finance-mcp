@@ -9,7 +9,7 @@ The server connects to the ClearFi REST API over HTTPS. No database access
 needed — just an API URL and API key.
 
 Usage:
-    API_URL=https://clearfi.thehandle.app/api API_KEY=gcal_... python mcp_server.py
+    API_URL=https://aifinancial.thehandle.app/api API_KEY=gcal_... python mcp_server.py
 
 Install:
     pip install fastmcp httpx
@@ -28,7 +28,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # Configuration from environment
-API_URL = os.environ.get("API_URL", "https://clearfi.thehandle.app/api").rstrip("/")
+API_URL = os.environ.get("API_URL", "https://aifinancial.thehandle.app/api").rstrip("/")
 API_KEY = os.environ.get("API_KEY", "")
 
 mcp = FastMCP(

@@ -36,7 +36,7 @@ pip install fastmcp httpx
 
 ## Get an API Key
 
-1. Log in to [ClearFi](https://clearfi.thehandle.app)
+1. Log in to [ClearFi](https://aifinancial.thehandle.app)
 2. Go to **Settings > AI Agents**
 3. Click **Create Agent**, choose a role and permissions
 4. Copy the API key (shown once)
@@ -54,7 +54,7 @@ Add to your project's `.mcp.json` (or `~/.claude/settings.json` for global acces
       "command": "python",
       "args": ["/path/to/clearfi-finance-mcp/mcp_server.py"],
       "env": {
-        "API_URL": "https://clearfi.thehandle.app/api",
+        "API_URL": "https://aifinancial.thehandle.app/api",
         "API_KEY": "gcal_your_api_key_here"
       }
     }
@@ -73,7 +73,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json`:
       "command": "python",
       "args": ["/path/to/clearfi-finance-mcp/mcp_server.py"],
       "env": {
-        "API_URL": "https://clearfi.thehandle.app/api",
+        "API_URL": "https://aifinancial.thehandle.app/api",
         "API_KEY": "gcal_your_api_key_here"
       }
     }
@@ -92,7 +92,7 @@ If you use [uv](https://docs.astral.sh/uv/) instead of pip:
       "command": "uv",
       "args": ["run", "--with", "fastmcp", "--with", "httpx", "/path/to/clearfi-finance-mcp/mcp_server.py"],
       "env": {
-        "API_URL": "https://clearfi.thehandle.app/api",
+        "API_URL": "https://aifinancial.thehandle.app/api",
         "API_KEY": "gcal_your_api_key_here"
       }
     }
