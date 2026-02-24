@@ -173,7 +173,7 @@ async def _post_file(path: str, file_path: str) -> dict | None:
 
 
 @mcp.resource("account://balances")
-async def get_account_balances() -> str:
+async def get_account_balances_resource() -> str:
     """Current balances for all linked bank accounts."""
     data = await _get("/transactions/summary/accounts")
     if not data:
@@ -321,6 +321,82 @@ async def list_accounts() -> str:
 
     if len(lines) == 1:
         return "No accounts found. Connect a bank via Plaid or create a manual institution."
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def get_account_balances(
+    institution: Optional[str] = None,
+    account_name: Optional[str] = None,
+    account_type: Optional[str] = None,
+) -> str:
+    """Get account balances with computed display values (what the dashboard shows) and net worth summary.
+
+    Filters (all optional):
+    - institution: partial match on institution name (e.g. "chase")
+    - account_name: partial match on account name or nickname (e.g. "checking")
+    - account_type: exact match — depository, credit, loan, or investment
+    """
+    params = {}
+    if institution:
+        params["institution"] = institution
+    if account_name:
+        params["account_name"] = account_name
+    if account_type:
+        params["account_type"] = account_type
+
+    data = await _get("/plaid/accounts/balances", params=params or None)
+    if not data or isinstance(data, dict) and "error" in data:
+        return f"Error: {data.get('error', 'Unknown error')}" if data else "No response from API."
+
+    accounts = data.get("accounts", [])
+    summary = data.get("summary", {})
+
+    if not accounts:
+        filter_desc = []
+        if institution:
+            filter_desc.append(f"institution={institution}")
+        if account_name:
+            filter_desc.append(f"name={account_name}")
+        if account_type:
+            filter_desc.append(f"type={account_type}")
+        hint = f" matching {', '.join(filter_desc)}" if filter_desc else ""
+        return f"No accounts found{hint}."
+
+    lines = ["# Account Balances\n"]
+    for acc in accounts:
+        name = acc.get("account_name", "Unknown")
+        inst = acc.get("institution_name", "")
+        atype = acc.get("account_type", "")
+        subtype = acc.get("subtype", "")
+        mask = acc.get("mask", "")
+        display = acc.get("display_balance", 0)
+        current = acc.get("current_balance")
+        available = acc.get("available_balance")
+        credit_limit = acc.get("credit_limit")
+
+        mask_str = f" (...{mask})" if mask else ""
+        inst_str = f" @ {inst}" if inst else ""
+        lines.append(f"**{name}**{mask_str}{inst_str} — {atype}/{subtype}")
+        lines.append(f"  Display balance: **${display:,.2f}**")
+
+        details = []
+        if current is not None:
+            details.append(f"current: ${current:,.2f}")
+        if available is not None:
+            details.append(f"available: ${available:,.2f}")
+        if credit_limit is not None:
+            details.append(f"limit: ${credit_limit:,.2f}")
+        if details:
+            lines.append(f"  ({', '.join(details)})")
+        lines.append("")
+
+    lines.append("---")
+    lines.append("## Summary")
+    lines.append(f"- Total Assets: **${summary.get('total_assets', 0):,.2f}**")
+    lines.append(f"- Total Liabilities: **${summary.get('total_liabilities', 0):,.2f}**")
+    lines.append(f"- Net Worth: **${summary.get('net_worth', 0):,.2f}**")
 
     return "\n".join(lines)
 
