@@ -1336,6 +1336,363 @@ async def import_csv_confirm(
 
 
 # ============================================
+# Account Transaction Log (PDR-002)
+# ============================================
+
+
+@mcp.tool()
+async def get_account_transactions(
+    account_id: str,
+    page: int = 1,
+    page_size: int = 25,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    category: Optional[str] = None,
+    amount_min: Optional[float] = None,
+    amount_max: Optional[float] = None,
+    search: Optional[str] = None,
+) -> str:
+    """Get paginated, filtered transactions for a specific account.
+
+    Args:
+        account_id: The Plaid account_id (from list_accounts).
+        page: Page number (1-indexed, default 1).
+        page_size: Results per page (1-100, default 25).
+        date_from: Start date filter in YYYY-MM-DD format.
+        date_to: End date filter in YYYY-MM-DD format.
+        category: Comma-separated category names to filter by.
+        amount_min: Minimum transaction amount.
+        amount_max: Maximum transaction amount.
+        search: Free-text search on merchant name or transaction name.
+
+    Returns:
+        Account info, pagination, spend/income summary, and transaction list with notes.
+    """
+    params = {"page": page, "pageSize": page_size}
+    if date_from:
+        params["dateFrom"] = date_from
+    if date_to:
+        params["dateTo"] = date_to
+    if category:
+        params["category"] = category
+    if amount_min is not None:
+        params["amountMin"] = amount_min
+    if amount_max is not None:
+        params["amountMax"] = amount_max
+    if search:
+        params["search"] = search
+
+    data = await _get(f"/accounts/{account_id}/transactions", params=params)
+    if isinstance(data, dict) and "error" in data:
+        return f"Error: {data['error']}"
+    if not data:
+        return "No data returned."
+
+    acct = data.get("account", {})
+    pagination = data.get("pagination", {})
+    summary = data.get("summary", {})
+    transactions = data.get("transactions", [])
+
+    lines = [
+        f"# {acct.get('name', 'Account')} — Transactions\n",
+        f"**Balance:** ${acct.get('balance', 0):,.2f} | **Type:** {acct.get('type', '')} | **Institution:** {acct.get('institution_name', '')}",
+        f"**Page {pagination.get('page', 1)} of {pagination.get('totalPages', 1)}** ({pagination.get('totalCount', 0)} total)\n",
+        f"**Spend:** ${summary.get('totalSpend', 0):,.2f} | **Income:** ${summary.get('totalIncome', 0):,.2f} | **Net:** ${summary.get('net', 0):,.2f}\n",
+    ]
+
+    for t in transactions:
+        txn_date = t.get("date", "")
+        merchant = t.get("merchant_name") or t.get("name", "Unknown")
+        amount = float(t.get("amount", 0))
+        cat = t.get("primary_category", "")
+        note = t.get("note", "")
+        pending = " [PENDING]" if t.get("pending") else ""
+        cat_str = f" | {cat}" if cat else ""
+        note_str = f" | note: {note}" if note else ""
+        lines.append(f"- {txn_date} | **{merchant}** | ${amount:,.2f}{cat_str}{pending}{note_str}")
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def upsert_transaction_note(
+    transaction_id: str,
+    note: str,
+) -> str:
+    """Add or update a note on a transaction.
+
+    Notes are stored separately and survive Plaid re-syncs.
+
+    Args:
+        transaction_id: The Plaid transaction_id (NOT the UUID).
+        note: Note text (up to 500 characters).
+
+    Returns:
+        Confirmation that the note was saved.
+    """
+    data = await _put(f"/transactions/{transaction_id}/note", {"note_text": note})
+    if isinstance(data, dict) and "error" in data:
+        return f"Error: {data['error']}"
+    return f"Note saved on transaction {transaction_id}."
+
+
+@mcp.tool()
+async def delete_transaction_note(transaction_id: str) -> str:
+    """Remove a note from a transaction.
+
+    Args:
+        transaction_id: The Plaid transaction_id (NOT the UUID).
+
+    Returns:
+        Confirmation that the note was removed.
+    """
+    data = await _delete(f"/transactions/{transaction_id}/note")
+    if isinstance(data, dict) and "error" in data:
+        return f"Error: {data['error']}"
+    return f"Note removed from transaction {transaction_id}."
+
+
+# ============================================
+# Budget Management (CLEARFI-021)
+# ============================================
+
+
+@mcp.tool()
+async def list_budgets(
+    budget_type: Optional[str] = None,
+    year: Optional[int] = None,
+) -> str:
+    """List all budgets for the household.
+
+    Args:
+        budget_type: Filter by type — "annual", "monthly", "account", or "special". Omit for all.
+        year: Filter budgets overlapping this year (e.g. 2026).
+
+    Returns:
+        List of budgets with type, period, limit, and ID.
+    """
+    params = {}
+    if budget_type:
+        params["budget_type"] = budget_type
+    if year:
+        params["year"] = year
+
+    data = await _get("/budgets", params=params)
+    if isinstance(data, dict) and "error" in data:
+        return f"Error: {data['error']}"
+    if not data:
+        return "No budgets found. Use create_budget to create one."
+
+    lines = [f"Found {len(data)} budget(s):\n"]
+    for b in data:
+        name = b.get("name", "Unknown")
+        btype = b.get("budget_type", "")
+        start = b.get("period_start", "")
+        end = b.get("period_end", "")
+        limit = b.get("total_limit")
+        limit_str = f"${limit:,.2f}" if limit is not None else "no limit"
+        bid = b.get("id", "")
+        parent = f" (parent: {b.get('parent_id')})" if b.get("parent_id") else ""
+        lines.append(f"- **{name}** | {btype} | {start} to {end} | {limit_str}{parent} (id: {bid})")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def create_budget(
+    name: str,
+    budget_type: str,
+    period_start: str,
+    period_end: str,
+    total_limit: Optional[float] = None,
+    matching_mode: str = "loose",
+    parent_id: Optional[str] = None,
+    account_ids: Optional[str] = None,
+) -> str:
+    """Create a new budget.
+
+    Budget types:
+    - "annual": Top-level yearly budget with a hard spending cap
+    - "monthly": Monthly budget, optionally under an annual parent
+    - "account": Budget for a specific bank account (loose matching)
+    - "special": Event/trip budget with custom date range
+
+    Args:
+        name: Budget name (e.g. "2026 Family Spending", "March 2026", "Basketball Trip").
+        budget_type: One of "annual", "monthly", "account", "special".
+        period_start: Start date in YYYY-MM-DD format.
+        period_end: End date in YYYY-MM-DD format.
+        total_limit: Optional spending cap in dollars. Omit for tracking-only.
+        matching_mode: How transactions match — "loose", "category", "manual", or "mixed" (default "loose").
+        parent_id: Optional UUID of parent budget (e.g. annual budget for a monthly child).
+        account_ids: Optional comma-separated Plaid account_ids to link to this budget.
+
+    Returns:
+        The created budget with its ID.
+    """
+    payload = {
+        "name": name,
+        "budget_type": budget_type,
+        "period_start": period_start,
+        "period_end": period_end,
+        "matching_mode": matching_mode,
+    }
+    if total_limit is not None:
+        payload["total_limit"] = total_limit
+    if parent_id:
+        payload["parent_id"] = parent_id
+    if account_ids:
+        payload["account_ids"] = [a.strip() for a in account_ids.split(",") if a.strip()]
+
+    data = await _post("/budgets", payload)
+    if isinstance(data, dict) and "error" in data:
+        return f"Error: {data['error']}"
+
+    limit_str = f"${data.get('total_limit', 0):,.2f}" if data.get("total_limit") else "no limit"
+    return (
+        f"Created **{data.get('name')}** ({data.get('budget_type')}) "
+        f"| {data.get('period_start')} to {data.get('period_end')} "
+        f"| {limit_str} (id: {data.get('id')})"
+    )
+
+
+@mcp.tool()
+async def get_budget_status(budget_id: str) -> str:
+    """Get live spend vs plan for a budget.
+
+    Shows total spent, remaining, percentage used, per-line-item breakdown,
+    and uncategorized spending bucket.
+
+    Args:
+        budget_id: UUID of the budget.
+
+    Returns:
+        Budget status with spend breakdown by line item and uncategorized bucket.
+    """
+    data = await _get(f"/budgets/{budget_id}/status")
+    if isinstance(data, dict) and "error" in data:
+        return f"Error: {data['error']}"
+    if not data:
+        return "Could not retrieve budget status."
+
+    name = data.get("name", "Budget")
+    start = data.get("period_start", "")
+    end = data.get("period_end", "")
+    limit = data.get("total_limit")
+    spent = data.get("total_spent", 0)
+    remaining = data.get("total_remaining")
+    pct = data.get("pct_used")
+
+    lines = [f"# {name} — Budget Status\n"]
+    lines.append(f"**Period:** {start} to {end}")
+
+    if limit is not None:
+        lines.append(f"**Limit:** ${limit:,.2f} | **Spent:** ${spent:,.2f} | **Remaining:** ${remaining:,.2f} | **{pct:.1f}% used**")
+    else:
+        lines.append(f"**Spent:** ${spent:,.2f} (no limit set)")
+
+    line_items = data.get("line_items", [])
+    if line_items:
+        lines.append("\n## Line Items")
+        for li in line_items:
+            label = li.get("label", "")
+            planned = li.get("planned_amount", 0)
+            actual = li.get("actual_amount", 0)
+            li_remaining = li.get("remaining", 0)
+            li_pct = li.get("pct_used", 0)
+            count = li.get("transaction_count", 0)
+            cat = li.get("category_name", "")
+            cat_str = f" ({cat})" if cat else ""
+
+            # Color indicator
+            if li_pct > 100:
+                indicator = "OVER"
+            elif li_pct > 90:
+                indicator = "HIGH"
+            elif li_pct > 75:
+                indicator = "WARN"
+            else:
+                indicator = "OK"
+
+            lines.append(
+                f"- **{label}**{cat_str} | ${actual:,.2f} / ${planned:,.2f} "
+                f"({li_pct:.1f}%) [{indicator}] | {count} txn(s) | ${li_remaining:,.2f} left"
+            )
+
+    uncat_spent = data.get("uncategorized_spent", 0)
+    uncat_count = data.get("uncategorized_count", 0)
+    if uncat_spent > 0 or uncat_count > 0:
+        lines.append(f"\n**Uncategorized:** ${uncat_spent:,.2f} across {uncat_count} transaction(s) — review recommended")
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def update_budget(
+    budget_id: str,
+    name: Optional[str] = None,
+    period_start: Optional[str] = None,
+    period_end: Optional[str] = None,
+    total_limit: Optional[float] = None,
+    matching_mode: Optional[str] = None,
+    account_ids: Optional[str] = None,
+) -> str:
+    """Update an existing budget. Only provided fields are changed.
+
+    Args:
+        budget_id: UUID of the budget to update.
+        name: New name.
+        period_start: New start date in YYYY-MM-DD format.
+        period_end: New end date in YYYY-MM-DD format.
+        total_limit: New spending limit.
+        matching_mode: New matching mode — "loose", "category", "manual", or "mixed".
+        account_ids: Comma-separated account_ids to replace linked accounts.
+
+    Returns:
+        The updated budget details.
+    """
+    payload = {}
+    if name is not None:
+        payload["name"] = name
+    if period_start is not None:
+        payload["period_start"] = period_start
+    if period_end is not None:
+        payload["period_end"] = period_end
+    if total_limit is not None:
+        payload["total_limit"] = total_limit
+    if matching_mode is not None:
+        payload["matching_mode"] = matching_mode
+    if account_ids is not None:
+        payload["account_ids"] = [a.strip() for a in account_ids.split(",") if a.strip()]
+
+    if not payload:
+        return "No fields to update."
+
+    data = await _put(f"/budgets/{budget_id}", payload)
+    if isinstance(data, dict) and "error" in data:
+        return f"Error: {data['error']}"
+
+    return f"Updated budget **{data.get('name')}** (id: {data.get('id')})"
+
+
+@mcp.tool()
+async def delete_budget(budget_id: str) -> str:
+    """Delete a budget and all its line items and assignments.
+
+    This is permanent — the budget, its line items, and all transaction assignments are removed.
+
+    Args:
+        budget_id: UUID of the budget to delete.
+
+    Returns:
+        Confirmation of deletion.
+    """
+    data = await _delete(f"/budgets/{budget_id}")
+    if isinstance(data, dict) and "error" in data:
+        return f"Error: {data['error']}"
+    return f"Deleted budget {budget_id} and all associated data."
+
+
+# ============================================
 # Entry point
 # ============================================
 
